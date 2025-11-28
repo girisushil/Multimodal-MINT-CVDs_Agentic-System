@@ -1,0 +1,61 @@
+version: "3.8"
+
+services:
+  # Service 1: Hybrid Database (Time-Series + Vector + Relational)
+  timescaledb:
+    image: timescale/timescaledb-ha:pg16
+    container_name: cardio_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./data/postgres_data:/home/postgres/pgdata/data
+      - ./docker/db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      # FIX: The test command must be provided as a list/string value
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Service 2: Object Storage (MinIO)
+  minio:
+    image: minio/minio:latest
+    container_name: cardio_object_store
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000" # API Port
+      - "9001:9001" # Console UI Port
+    volumes:
+      - ./data/minio_storage:/data
+    healthcheck:
+      # FIX: The test command must be provided as a list/string value
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Service 3: Application Runtime
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    container_name: cardio_agent_app
+    volumes:
+      - ./src:/app/src
+      - ./tests:/app/tests
+    env_file:
+      - .env
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    command: tail -f /dev/null # Keeps container running for development
